@@ -1,0 +1,778 @@
+# Test your FastAPI endpoints
+# Start the app first: uv run uvicorn main:app --reload
+
+### Create a transaction
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 123,
+  "amount": "10.50",
+  "currency": "EUR",
+  "card_number": "4111111111111111"
+}
+
+> {%
+    client.test("returns 201 with a masked card", function () {
+        client.assert(response.status === 201, "status was " + response.status);
+        client.assert(response.body.transaction_id > 0, "no transaction_id");
+        client.assert(response.body.merchant_id === 123, "wrong merchant_id");
+        client.assert(response.body.amount === "10.50", "wrong amount");
+        client.assert(response.body.currency === "EUR", "wrong currency");
+        client.assert(response.body.card_number === "************1111", "card is not masked");
+    });
+    client.global.set("transaction_id", response.body.transaction_id);
+%}
+
+### Read the transaction created above
+GET http://127.0.0.1:8000/payments/{{transaction_id}}
+Accept: application/json
+
+> {%
+    client.test("returns the created transaction", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        client.assert(String(response.body.transaction_id) === String(client.global.get("transaction_id")), "wrong transaction_id");
+        client.assert(response.body.amount === "10.50", "wrong amount");
+        client.assert(response.body.card_number === "************1111", "card is not masked");
+    });
+%}
+
+### Read an unknown transaction
+GET http://127.0.0.1:8000/payments/999999
+Accept: application/json
+
+> {%
+    client.test("returns 404", function () {
+        client.assert(response.status === 404, "status was " + response.status);
+        client.assert(response.body.detail === "Transaction not found", "wrong detail");
+    });
+%}
+
+### Read with a non-positive id
+GET http://127.0.0.1:8000/payments/0
+Accept: application/json
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
+
+### Reject a zero merchant_id
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 0,
+  "amount": "10.50",
+  "currency": "EUR",
+  "card_number": "4111111111111111"
+}
+
+> {%
+    client.test("returns 422 without echoing the card", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+        client.assert(JSON.stringify(response.body).indexOf("4111111111111111") === -1, "card number echoed back");
+    });
+%}
+
+### Reject a zero amount
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 123,
+  "amount": "0",
+  "currency": "EUR",
+  "card_number": "4111111111111111"
+}
+
+> {%
+    client.test("returns 422 without echoing the card", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+        client.assert(JSON.stringify(response.body).indexOf("4111111111111111") === -1, "card number echoed back");
+    });
+%}
+
+### Reject a negative amount
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 123,
+  "amount": "-1",
+  "currency": "EUR",
+  "card_number": "4111111111111111"
+}
+
+> {%
+    client.test("returns 422 without echoing the card", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+        client.assert(JSON.stringify(response.body).indexOf("4111111111111111") === -1, "card number echoed back");
+    });
+%}
+
+### Reject an amount with 3 decimals
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 123,
+  "amount": "1.001",
+  "currency": "EUR",
+  "card_number": "4111111111111111"
+}
+
+> {%
+    client.test("returns 422 without echoing the card", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+        client.assert(JSON.stringify(response.body).indexOf("4111111111111111") === -1, "card number echoed back");
+    });
+%}
+
+### Reject an unsupported currency
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 123,
+  "amount": "10.50",
+  "currency": "GBP",
+  "card_number": "4111111111111111"
+}
+
+> {%
+    client.test("returns 422 without echoing the card", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+        client.assert(JSON.stringify(response.body).indexOf("4111111111111111") === -1, "card number echoed back");
+    });
+%}
+
+### Reject a card failing the Luhn check
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 123,
+  "amount": "10.50",
+  "currency": "EUR",
+  "card_number": "4111111111111112"
+}
+
+> {%
+    client.test("returns 422 without echoing the card", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+        client.assert(JSON.stringify(response.body).indexOf("4111111111111112") === -1, "card number echoed back");
+    });
+%}
+
+### Reject a card that is too short
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 123,
+  "amount": "10.50",
+  "currency": "EUR",
+  "card_number": "411111111111"
+}
+
+> {%
+    client.test("returns 422 without echoing the card", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+        client.assert(JSON.stringify(response.body).indexOf("411111111111") === -1, "card number echoed back");
+    });
+%}
+
+### Reject a card that is too long
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 123,
+  "amount": "10.50",
+  "currency": "EUR",
+  "card_number": "41111111111111111115"
+}
+
+> {%
+    client.test("returns 422 without echoing the card", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+        client.assert(JSON.stringify(response.body).indexOf("41111111111111111115") === -1, "card number echoed back");
+    });
+%}
+
+### Reject a card with spaces
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 123,
+  "amount": "10.50",
+  "currency": "EUR",
+  "card_number": "4111 1111 1111 1111"
+}
+
+> {%
+    client.test("returns 422 without echoing the card", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+        client.assert(JSON.stringify(response.body).indexOf("4111 1111 1111 1111") === -1, "card number echoed back");
+    });
+%}
+
+### Reject a missing amount
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 123,
+  "currency": "EUR",
+  "card_number": "4111111111111111"
+}
+
+> {%
+    client.test("returns 422 without echoing the card", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+        client.assert(JSON.stringify(response.body).indexOf("4111111111111111") === -1, "card number echoed back");
+    });
+%}
+
+### Payment declined by the gateway
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 123,
+  "amount": "10.50",
+  "currency": "EUR",
+  "card_number": "4000000000000002"
+}
+
+> {%
+    client.test("returns 402", function () {
+        client.assert(response.status === 402, "status was " + response.status);
+        client.assert(response.body.detail === "Payment declined", "wrong detail");
+    });
+%}
+
+### Setup: first transaction of a fresh merchant
+< {%
+    client.global.set("filter_merchant", Math.floor(Math.random() * 1000000000) + 1000);
+    client.global.set("other_merchant", Math.floor(Math.random() * 1000000000) + 2000000000);
+%}
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "amount": "20.00",
+  "currency": "EUR",
+  "card_number": "4111111111111111"
+}
+
+> {%
+    client.test("is created", function () {
+        client.assert(response.status === 201, "status was " + response.status);
+    });
+    client.global.set("refund_id", response.body.transaction_id);
+    client.global.set("refund_created_date", response.body.created_date);
+%}
+
+### Setup: second transaction of the same merchant
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "amount": "30.00",
+  "currency": "EUR",
+  "card_number": "4111111111111111"
+}
+
+> {%
+    client.test("is created", function () {
+        client.assert(response.status === 201, "status was " + response.status);
+    });
+    client.global.set("pending_id", response.body.transaction_id);
+%}
+
+### Setup: transaction of another merchant
+POST http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{other_merchant}},
+  "amount": "10.50",
+  "currency": "EUR",
+  "card_number": "4111111111111111"
+}
+
+> {%
+    client.test("is created", function () {
+        client.assert(response.status === 201, "status was " + response.status);
+    });
+    client.global.set("other_id", response.body.transaction_id);
+%}
+
+### Refund a pending transaction
+POST http://127.0.0.1:8000/payments/{{refund_id}}/refund
+Accept: application/json
+
+> {%
+    client.test("returns 200 with the canceled transaction", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        client.assert(String(response.body.transaction_id) === String(client.global.get("refund_id")), "wrong transaction_id");
+        client.assert(response.body.status === "CANCELED", "status is " + response.body.status);
+        client.assert(response.body.amount === "20.00", "amount changed");
+        client.assert(response.body.currency === "EUR", "currency changed");
+        client.assert(response.body.card_number === "************1111", "card is not masked");
+        client.assert(response.body.created_date === client.global.get("refund_created_date"), "created_date changed");
+    });
+%}
+
+### Refund is persisted
+GET http://127.0.0.1:8000/payments/{{refund_id}}
+Accept: application/json
+
+> {%
+    client.test("is CANCELED on read", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        client.assert(response.body.status === "CANCELED", "status is " + response.body.status);
+    });
+%}
+
+### Refund does not touch other transactions
+GET http://127.0.0.1:8000/payments/{{pending_id}}
+Accept: application/json
+
+> {%
+    client.test("is still PENDING", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        client.assert(response.body.status === "PENDING", "status is " + response.body.status);
+    });
+%}
+
+### Refund the same transaction twice
+POST http://127.0.0.1:8000/payments/{{refund_id}}/refund
+Accept: application/json
+
+> {%
+    client.test("returns 412", function () {
+        client.assert(response.status === 412, "status was " + response.status);
+        client.assert(response.body.detail.indexOf("cannot be refunded") !== -1, response.body.detail);
+        client.assert(response.body.detail.indexOf("CANCELED") !== -1, response.body.detail);
+    });
+%}
+
+### Refund an unknown transaction
+POST http://127.0.0.1:8000/payments/999999999/refund
+Accept: application/json
+
+> {%
+    client.test("returns 404", function () {
+        client.assert(response.status === 404, "status was " + response.status);
+        client.assert(response.body.detail === "Transaction not found by id: 999999999", response.body.detail);
+    });
+%}
+
+### Refund with a zero id
+POST http://127.0.0.1:8000/payments/0/refund
+Accept: application/json
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
+
+### Refund with a negative id
+POST http://127.0.0.1:8000/payments/-1/refund
+Accept: application/json
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
+
+### Refund with a non-numeric id
+POST http://127.0.0.1:8000/payments/abc/refund
+Accept: application/json
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
+
+### Refund with the wrong HTTP method
+GET http://127.0.0.1:8000/payments/{{pending_id}}/refund
+Accept: application/json
+
+> {%
+    client.test("returns 405", function () {
+        client.assert(response.status === 405, "status was " + response.status);
+    });
+%}
+
+### Filter PENDING transactions of a merchant
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "PENDING",
+  "from": "2000-01-01T00:00:00",
+  "to": "2100-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns only that merchant's pending transaction", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        const actual = response.body.transactions.map(function (t) { return String(t.transaction_id); }).sort();
+        const expected = [String(client.global.get("pending_id"))].sort();
+        client.assert(JSON.stringify(actual) === JSON.stringify(expected), "got " + JSON.stringify(actual));
+    });
+    client.test("masks the card", function () {
+        client.assert(response.body.transactions[0].card_number === "************1111", "card is not masked");
+    });
+%}
+
+### Filter CANCELED transactions of a merchant
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "CANCELED",
+  "from": "2000-01-01T00:00:00",
+  "to": "2100-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns only the refunded transaction", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        const actual = response.body.transactions.map(function (t) { return String(t.transaction_id); }).sort();
+        const expected = [String(client.global.get("refund_id"))].sort();
+        client.assert(JSON.stringify(actual) === JSON.stringify(expected), "got " + JSON.stringify(actual));
+    });
+%}
+
+### Filter a status with no matches
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "COMPLETED",
+  "from": "2000-01-01T00:00:00",
+  "to": "2100-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns an empty list", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        const actual = response.body.transactions.map(function (t) { return String(t.transaction_id); }).sort();
+        const expected = [].sort();
+        client.assert(JSON.stringify(actual) === JSON.stringify(expected), "got " + JSON.stringify(actual));
+    });
+%}
+
+### Filter the other merchant
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{other_merchant}},
+  "status": "PENDING",
+  "from": "2000-01-01T00:00:00",
+  "to": "2100-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns only the other merchant's transaction", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        const actual = response.body.transactions.map(function (t) { return String(t.transaction_id); }).sort();
+        const expected = [String(client.global.get("other_id"))].sort();
+        client.assert(JSON.stringify(actual) === JSON.stringify(expected), "got " + JSON.stringify(actual));
+    });
+%}
+
+### Filter a merchant with no transactions
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 1,
+  "status": "PENDING",
+  "from": "2000-01-01T00:00:00",
+  "to": "2100-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns an empty list", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        const actual = response.body.transactions.map(function (t) { return String(t.transaction_id); }).sort();
+        const expected = [].sort();
+        client.assert(JSON.stringify(actual) === JSON.stringify(expected), "got " + JSON.stringify(actual));
+    });
+%}
+
+### Filter a date range in the past
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "PENDING",
+  "from": "2000-01-01T00:00:00",
+  "to": "2001-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns an empty list", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        const actual = response.body.transactions.map(function (t) { return String(t.transaction_id); }).sort();
+        const expected = [].sort();
+        client.assert(JSON.stringify(actual) === JSON.stringify(expected), "got " + JSON.stringify(actual));
+    });
+%}
+
+### Filter a date range in the future
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "PENDING",
+  "from": "2099-01-01T00:00:00",
+  "to": "2100-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns an empty list", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        const actual = response.body.transactions.map(function (t) { return String(t.transaction_id); }).sort();
+        const expected = [].sort();
+        client.assert(JSON.stringify(actual) === JSON.stringify(expected), "got " + JSON.stringify(actual));
+    });
+%}
+
+### Filter with from equal to the creation date
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "CANCELED",
+  "from": "{{refund_created_date}}",
+  "to": "2100-01-01T00:00:00"
+}
+
+> {%
+    client.test("includes the lower bound", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        const actual = response.body.transactions.map(function (t) { return String(t.transaction_id); }).sort();
+        const expected = [String(client.global.get("refund_id"))].sort();
+        client.assert(JSON.stringify(actual) === JSON.stringify(expected), "got " + JSON.stringify(actual));
+    });
+%}
+
+### Filter with to equal to the creation date
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "CANCELED",
+  "from": "2000-01-01T00:00:00",
+  "to": "{{refund_created_date}}"
+}
+
+> {%
+    client.test("includes the upper bound", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        const actual = response.body.transactions.map(function (t) { return String(t.transaction_id); }).sort();
+        const expected = [String(client.global.get("refund_id"))].sort();
+        client.assert(JSON.stringify(actual) === JSON.stringify(expected), "got " + JSON.stringify(actual));
+    });
+%}
+
+### Filter with timezone-aware dates
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "PENDING",
+  "from": "2000-01-01T00:00:00Z",
+  "to": "2100-01-01T00:00:00Z"
+}
+
+> {%
+    client.test("returns the pending transaction", function () {
+        client.assert(response.status === 200, "status was " + response.status);
+        const actual = response.body.transactions.map(function (t) { return String(t.transaction_id); }).sort();
+        const expected = [String(client.global.get("pending_id"))].sort();
+        client.assert(JSON.stringify(actual) === JSON.stringify(expected), "got " + JSON.stringify(actual));
+    });
+%}
+
+### Filter without a body
+GET http://127.0.0.1:8000/payments
+Accept: application/json
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
+
+### Filter without merchant_id
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "status": "PENDING",
+  "from": "2000-01-01T00:00:00",
+  "to": "2100-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
+
+### Filter without status
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "from": "2000-01-01T00:00:00",
+  "to": "2100-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
+
+### Filter without from
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "PENDING",
+  "to": "2100-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
+
+### Filter without to
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "PENDING",
+  "from": "2000-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
+
+### Filter with a zero merchant_id
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": 0,
+  "status": "PENDING",
+  "from": "2000-01-01T00:00:00",
+  "to": "2100-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
+
+### Filter with an unknown status
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "REFUNDED",
+  "from": "2000-01-01T00:00:00",
+  "to": "2100-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
+
+### Filter with a malformed date
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "PENDING",
+  "from": "yesterday",
+  "to": "2100-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
+
+### Filter with to equal to from
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "PENDING",
+  "from": "2030-01-01T00:00:00",
+  "to": "2030-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
+
+### Filter with to before from
+GET http://127.0.0.1:8000/payments
+Content-Type: application/json
+
+{
+  "merchant_id": {{filter_merchant}},
+  "status": "PENDING",
+  "from": "2030-01-01T00:00:00",
+  "to": "2029-01-01T00:00:00"
+}
+
+> {%
+    client.test("returns 422", function () {
+        client.assert(response.status === 422, "status was " + response.status);
+    });
+%}
